@@ -1,6 +1,7 @@
 document.addEventListener('DOMContentLoaded', () => {
     // State
     let allEntries = [];
+    let currentFilteredEntries = [];
     let activeTag = 'All';
     let searchQuery = '';
     let selectedEntry = null;
@@ -9,6 +10,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const refreshBtn = document.getElementById('refresh-btn');
     const refreshSpinner = document.getElementById('refresh-spinner');
     const refreshText = document.getElementById('refresh-text');
+    const exportCsvBtn = document.getElementById('export-csv-btn');
     const lastUpdated = document.getElementById('last-updated');
     const searchInput = document.getElementById('search-input');
     const tagFilters = document.getElementById('tag-filters');
@@ -34,6 +36,10 @@ document.addEventListener('DOMContentLoaded', () => {
         fetchReleaseNotes();
     });
 
+    if (exportCsvBtn) {
+        exportCsvBtn.addEventListener('click', exportToCSV);
+    }
+
     searchInput.addEventListener('input', (e) => {
         searchQuery = e.target.value.toLowerCase().trim();
         renderEntries();
@@ -57,7 +63,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     copyTweetBtn.addEventListener('click', () => {
         navigator.clipboard.writeText(tweetTextarea.value).then(() => {
-            showToast('Tweet copied to clipboard!');
+            showToast('Tweet text copied to clipboard!');
         });
     });
 
@@ -80,7 +86,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                     lastUpdated.querySelector('.status-text').textContent = `Updated at ${timeStr}`;
                     renderEntries();
-                    showToast(`Successfully fetched ${allEntries.length} updates`);
+                    showToast(`Successfully loaded ${allEntries.length} release notes`);
                 } else {
                     showError(data.message || 'Failed to load release notes.');
                 }
@@ -113,7 +119,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Render Entries
     function renderEntries() {
-        const filtered = allEntries.filter(entry => {
+        currentFilteredEntries = allEntries.filter(entry => {
             const matchesSearch = !searchQuery || 
                 entry.title.toLowerCase().includes(searchQuery) || 
                 entry.plain_summary.toLowerCase().includes(searchQuery);
@@ -123,9 +129,9 @@ document.addEventListener('DOMContentLoaded', () => {
             return matchesSearch && matchesTag;
         });
 
-        notesCount.textContent = filtered.length;
+        notesCount.textContent = currentFilteredEntries.length;
 
-        if (filtered.length === 0) {
+        if (currentFilteredEntries.length === 0) {
             feedContainer.innerHTML = `
                 <div class="note-card" style="text-align: center; padding: 40px;">
                     <h3 style="color: var(--text-muted); margin-bottom: 8px;">No updates found</h3>
@@ -135,7 +141,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        feedContainer.innerHTML = filtered.map(entry => {
+        feedContainer.innerHTML = currentFilteredEntries.map(entry => {
             const tagBadges = entry.tags.map(t => {
                 const tagClass = `tag-${t.toLowerCase()}`;
                 return `<span class="tag-badge ${tagClass}">${t}</span>`;
@@ -166,6 +172,13 @@ document.addEventListener('DOMContentLoaded', () => {
                             </svg>
                             Tweet Update
                         </button>
+                        <button class="btn btn-secondary btn-sm" onclick="copyCardToClipboard('${entry.id}')">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                            </svg>
+                            Copy Card Text
+                        </button>
                         <button class="btn btn-secondary btn-sm" onclick="copyNoteLink('${entry.link}')">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
@@ -177,6 +190,63 @@ document.addEventListener('DOMContentLoaded', () => {
                 </article>
             `;
         }).join('');
+    }
+
+    // Copy Full Card Text to Clipboard
+    window.copyCardToClipboard = (id) => {
+        const item = allEntries.find(e => e.id === id);
+        if (!item) return;
+
+        const textToCopy = `📌 BigQuery Update (${item.published}):\n${item.title}\n\n${item.plain_summary}\n\nLink: ${item.link}`;
+
+        navigator.clipboard.writeText(textToCopy).then(() => {
+            showToast('Card update text copied to clipboard!');
+        }).catch(err => {
+            console.error('Copy failed', err);
+            showToast('Failed to copy text.');
+        });
+    };
+
+    // Export Currently Filtered Entries to CSV
+    function exportToCSV() {
+        if (!currentFilteredEntries || currentFilteredEntries.length === 0) {
+            showToast('No release notes available to export.');
+            return;
+        }
+
+        const headers = ['Date', 'Title', 'Tags', 'Summary', 'URL'];
+        
+        const rows = currentFilteredEntries.map(e => {
+            const date = escapeCsvCell(e.published || '');
+            const title = escapeCsvCell(e.title || '');
+            const tags = escapeCsvCell((e.tags || []).join('; '));
+            const summary = escapeCsvCell(e.plain_summary || '');
+            const url = escapeCsvCell(e.link || '');
+            return [date, title, tags, summary, url].join(',');
+        });
+
+        const csvContent = [headers.join(','), ...rows].join('\n');
+        
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        
+        const dateStr = new Date().toISOString().slice(0, 10);
+        link.setAttribute('href', url);
+        link.setAttribute('download', `bigquery_release_notes_${dateStr}.csv`);
+        link.style.visibility = 'hidden';
+        
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        
+        showToast(`Exported ${currentFilteredEntries.length} updates to CSV!`);
+    }
+
+    function escapeCsvCell(text) {
+        if (text === null || text === undefined) return '""';
+        let str = String(text).replace(/"/g, '""');
+        return `"${str}"`;
     }
 
     // Tweet Modal Handlers
